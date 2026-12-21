@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <title>MustiXPay - Monetize Your Social Traffic</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"/>
+
+  <script>
+    const CONFIG = {
+      TARGET_URL: "https://mustixgames.blogspot.com/",
+      FIREBASE_DB_URL: "https://mustixpay-7f03a-default-rtdb.asia-southeast1.firebasedatabase.app",
+      ADMIN_USER: "Mustkeem8000",
+      ADMIN_PASS: "Mustkeem@8000",
+      DEFAULT_CPM: 50,
+      MIN_WITHDRAW: 1000,
+      CONTACT_PHONE: "8000433476",
+      WHATSAPP_LINK: "https://wa.me/918000433476",
+      TELEGRAM_LINK: "https://t.me/mustixgames",
+      SUPPORT_EMAIL: "Mustixgames@Gmail.Com"
+    };
+
+    function getLocalDateKey(dateObj) {
+      const d = dateObj || new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function detectVisitorMeta() {
+      const ref = (document.referrer || '').toLowerCase();
+      let source = 'Direct Traffic';
+      if (ref.includes('l.instagram.com')) source = 'l.instagram.com';
+      else if (ref.includes('instagram.com')) source = 'instagram.com';
+      else if (ref.includes('m.facebook.com')) source = 'm.facebook.com';
+      else if (ref.includes('facebook.com')) source = 'facebook.com';
+      else if (ref.includes('youtube.com') || ref.includes('youtu.be')) source = 'youtube.com';
+      else if (ref.includes('t.me') || ref.includes('telegram')) source = 'telegram.org';
+      else if (ref.includes('whatsapp')) source = 'whatsapp.com';
+      else if (ref) { try { source = new URL(document.referrer).hostname; } catch (e) { source = 'Referral'; } }
+
+      const ua = navigator.userAgent || '';
+      const device = /ipad|tablet/i.test(ua) ? 'tablet' : (!/mobi|android|iphone|ipod/i.test(ua) ? 'desktop' : 'mobile');
+      const os = /android/i.test(ua) ? 'Android' : (/iphone|ipad|ipod/i.test(ua) ? 'iOS' : (/windows/i.test(ua) ? 'Windows' : 'Other'));
+      const browser = /instagram/i.test(ua) ? 'Instagram' : (/fban|fbav/i.test(ua) ? 'Facebook' : (/chrome/i.test(ua) ? 'Chrome' : (/safari/i.test(ua) ? 'Safari' : 'Browser')));
+      const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone || '').toLowerCase();
+      const country = (tz.includes('kolkata') || tz.includes('calcutta')) ? 'India' : (tz ? tz.split('/')[0] : 'India');
+
+      return { source, device, os, browser, country };
+    }
+
+    (function handleIncomingRedirect() {
+      const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+      const params = new URLSearchParams(window.location.search);
+      const shortParam = params.get('u');
+      const ignored = ['', 'index.html', 'favicon.ico'];
+      const seg = path.split('/')[0];
+
+      let slug = '';
+      if (shortParam) slug = shortParam.trim();
+      else if (seg && !ignored.includes(seg.toLowerCase()) && !seg.includes('.')) slug = seg.trim();
+
+      if (slug) {
+        window.__IS_REDIRECTING__ = true;
+        const cleanSlug = slug.toLowerCase();
+        const lockKey = 'mxp_click_24h_' + cleanSlug;
+        const lastTs = localStorage.getItem(lockKey);
+        const now = Date.now();
+
+        const fallbackTimer = setTimeout(() => window.location.replace(CONFIG.TARGET_URL), 2400);
+
+        if (!lastTs || (now - parseInt(lastTs, 10)) > 86400000) {
+          localStorage.setItem(lockKey, now.toString());
+          trackUniqueClickAndWait(cleanSlug).finally(() => {
+            clearTimeout(fallbackTimer);
+            window.location.replace(CONFIG.TARGET_URL);
+          });
+        } else {
+          setTimeout(() => {
+            clearTimeout(fallbackTimer);
+            window.location.replace(CONFIG.TARGET_URL);
+          }, 140);
+        }
+      }
+    })();
+
+    async function trackUniqueClickAndWait(slug) {
+      const now = new Date();
+      const todayKey = getLocalDateKey(now);
+      const meta = detectVisitorMeta();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      if (CONFIG.FIREBASE_DB_URL) {
+        try {
+          const base = CONFIG.FIREBASE_DB_URL.replace(/\/$/, '');
+          const bust = '?t=' + Date.now();
+          const linkRes = await fetch(base + '/links/' + encodeURIComponent(slug) + '.json' + bust, { cache: 'no-store' });
+          const linkObj = await linkRes.json();
+
+          if (linkObj && linkObj.owner && linkObj.active !== false) {
+            const newLinkClicks = (parseInt(linkObj.clicks, 10) || 0) + 1;
+            const userRes = await fetch(base + '/users/' + encodeURIComponent(linkObj.owner) + '.json' + bust, { cache: 'no-store' });
+            const uObj = await userRes.json();
+
+            const writes = [
+              fetch(base + '/links/' + encodeURIComponent(slug) + '/clicks.json', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newLinkClicks)
+              })
+            ];
+
+            if (uObj) {
+              const updatedClicks = (parseInt(uObj.clicks, 10) || 0) + 1;
+              const daily = uObj.daily || {};
+              daily[todayKey] = (parseInt(daily[todayKey], 10) || 0) + 1;
+              const logs = Array.isArray(uObj.clickLogs) ? uObj.clickLogs : [];
+              logs.unshift({
+                slug: linkObj.displaySlug || slug, owner: linkObj.owner,
+                source: meta.source, country: meta.country, device: meta.device, browser: meta.browser, os: meta.os,
+                date: todayKey, time: timeStr
+              });
+              if (logs.length > 150) logs.length = 150;
+
+              writes.push(
+                fetch(base + '/users/' + encodeURIComponent(linkObj.owner) + '/clicks.json', {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updatedClicks)
+                }),
+                fetch(base + '/users/' + encodeURIComponent(linkObj.owner) + '/daily/' + todayKey + '.json', {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(daily[todayKey])
+                }),
+                fetch(base + '/users/' + encodeURIComponent(linkObj.owner) + '/clickLogs.json', {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(logs)
+                })
+              );
+            }
+            await Promise.all(writes);
+          }
+        } catch (err) {}
+      }
+    }
+  </script>
+
+  <style>
+    :root { --bg-app: #f5f6fa; --bg-card: #ffffff; --bg-soft: #f1f3f9; --text-main: #111827; --text-sub: #6b7280; --border-col: #e5e7eb; --brand-purple: #7c3aed; }
+    body.dark-mode { --bg-app: #0c0c14; --bg-card: #151522; --bg-soft: #1e1e30; --text-main: #f3f4f6; --text-sub: #9ca3af; --border-col: #26263a; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background: var(--bg-app); color: var(--text-main); min-height: 100vh; }
+    #redirect-overlay { display: none; position: fixed; inset: 0; background: #0b0a14; color: #fff; z-index: 99999; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .spin-ring { width: 42px; height: 42px; border: 3.5px solid rgba(139,92,246,0.25); border-top-color: #8b5cf6; border-radius: 50%; animation: spin 0.7s linear infinite; margin-bottom: 12px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .lp-wrap { min-height: 100vh; background: #0b0a14; color: #fff; padding: 28px 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background-image: radial-gradient(circle at 50% 0%, rgba(124,58,237,0.32) 0%, rgba(11,10,20,0) 55%); }
+    .brand-icon { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #8b5cf6, #6d28d9); display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 22px; margin: 0 auto 14px; box-shadow: 0 8px 20px rgba(124,58,237,0.4); }
+    .btn-main { width: 100%; max-width: 400px; padding: 14px 20px; border-radius: 12px; border: none; background: linear-gradient(90deg, #7c3aed, #6d28d9); color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; margin-top: 14px; }
+    .btn-sec { width: 100%; max-width: 400px; padding: 13px 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; margin-top: 10px; }
+
+    .modal-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 200; align-items: center; justify-content: center; padding: 16px; }
+    .modal-bg.open { display: flex; }
+    .box-dark { width: 100%; max-width: 400px; background: #141324; color: #fff; border: 1px solid rgba(139,92,246,0.35); border-radius: 18px; padding: 20px; text-align: left; }
+    .box-card { width: 100%; max-width: 410px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-col); border-radius: 20px; padding: 20px; text-align: left; }
+    .inp { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.06); color: #fff; margin: 5px 0 12px; outline: none; font-size: 14px; }
+    .inp-light { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border-col); background: var(--bg-soft); color: var(--text-main); margin: 5px 0 12px; outline: none; font-size: 14px; }
+
+    .dash-wrap { display: none; max-width: 580px; margin: 0 auto; padding: 14px 14px 80px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--border-col); margin-bottom: 14px; }
+    .card { background: var(--bg-card); border: 1px solid var(--border-col); border-radius: 15px; padding: 16px; margin-bottom: 14px; }
+    .grad-card { border-radius: 15px; padding: 16px 18px; color: #fff; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .gc-purple { background: linear-gradient(135deg, #6d28d9, #7c3aed); }
+    .gc-indigo { background: linear-gradient(135deg, #3730a3, #4f46e5); }
+    .gc-green { background: linear-gradient(135deg, #059669, #10b981); }
+    .gc-pink { background: linear-gradient(135deg, #e11d48, #f43f5e); }
+    .chip { padding: 7px 11px; border-radius: 9px; border: 1px solid var(--border-col); background: var(--bg-card); color: var(--text-main); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .nav-pills { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; padding-bottom: 4px; }
+    .nav-pill { padding: 8px 13px; border-radius: 999px; border: 1px solid var(--border-col); background: var(--bg-card); color: var(--text-main); font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+    .nav-pill.active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  </style>
+</head>
+<body>
+  <div id="redirect-overlay">
+    <div class="spin-ring"></div>
+    <div style="font-size:16px;font-weight:800;">Opening MustiX Games...</div>
+  </div>
+
+  <!-- LANDING VIEW -->
+  <div class="lp-wrap" id="landingView">
+    <div class="brand-icon">M</div>
+    <div style="font-size:12px;color:#c4b5fd;font-weight:700;margin-bottom:8px;">MUSTIXPAY CREATOR NETWORK</div>
+    <h1 style="font-size:34px;font-weight:900;line-height:1.15;">Monetize Your <span style="color:#a78bfa;">Social Traffic.</span></h1>
+    <p style="color:#9ca3af;font-size:14px;max-width:410px;margin-top:10px;">Create your custom <b id="heroDomainExample">/Mk</b> short link for <b>mustixgames.blogspot.com</b> and earn &#8377;50+ CPM on every valid click.</p>
+    <button class="btn-main" onclick="openAuth()">Go to Dashboard &rarr;</button>
+    <button class="btn-sec" onclick="openProofs()">View Payment Proof</button>
+  </div>
+
+  <!-- PAYMENT PROOFS MODAL -->
+  <div class="modal-bg" id="proofModal">
+    <div class="box-dark">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong>Live Payment Proofs (&#8377;79L+ Paid)</strong>
+        <button onclick="document.getElementById('proofModal').classList.remove('open')" style="background:none;border:none;color:#9ca3af;font-size:20px;cursor:pointer;">&times;</button>
+      </div>
+      <div id="proofsOut"></div>
+    </div>
+  </div>
+
+  <!-- LOGIN / SIGNUP MODAL -->
+  <div class="modal-bg" id="authModal">
+    <div class="box-dark">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong>MustiXPay Account</strong>
+        <button onclick="document.getElementById('authModal').classList.remove('open')" style="background:none;border:none;color:#9ca3af;font-size:20px;cursor:pointer;">&times;</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <button class="chip" id="tLog" onclick="setAuthTab('login')" style="flex:1;background:#7c3aed;color:#fff;">Login</button>
+        <button class="chip" id="tReg" onclick="setAuthTab('signup')" style="flex:1;">Sign Up</button>
+      </div>
+      <div id="loginBox">
+        <label style="font-size:12px;">Username or Gmail</label>
+        <input class="inp" id="lUser" placeholder="Enter username or Gmail"/>
+        <label style="font-size:12px;">Password</label>
+        <input class="inp" id="lPass" type="password" placeholder="Enter password"/>
+        <button class="btn-main" onclick="doLogin()" style="margin-top:4px;">Login to Dashboard</button>
+      </div>
+      <div id="signupBox" style="display:none;">
+        <label style="font-size:12px;">Full Name</label>
+        <input class="inp" id="rName" placeholder="Your Full Name"/>
+        <label style="font-size:12px;">Username</label>
+        <input class="inp" id="rUser" placeholder="Username"/>
+        <label style="font-size:12px;">Gmail Account</label>
+        <input class="inp" id="rMail" type="email" placeholder="example@gmail.com"/>
+        <label style="font-size:12px;">Password</label>
+        <input class="inp" id="rPass" type="password" placeholder="Create Password"/>
+        <button class="btn-main" onclick="doSignup()" style="margin-top:4px;">Create Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERATE LINK MODAL (/CustomAlias) -->
+  <div class="modal-bg" id="genModal">
+    <div class="box-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div>
+          <strong style="font-size:16px;">Generate Short Link</strong>
+          <div style="font-size:11.5px;color:var(--text-sub);">Create your custom /alias link</div>
+        </div>
+        <button onclick="document.getElementById('genModal').classList.remove('open')" style="background:none;border:none;color:var(--text-sub);font-size:22px;cursor:pointer;">&times;</button>
+      </div>
+      <label style="font-size:11px;font-weight:700;color:var(--text-sub);">CUSTOM ALIAS (e.g. Mk, FgDownload)</label>
+      <input class="inp-light" id="aliasInp" oninput="updateAliasPreview()" placeholder="Enter your alias name"/>
+      <label style="font-size:11px;font-weight:700;color:var(--text-sub);">TITLE (OPTIONAL)</label>
+      <input class="inp-light" id="titleInp" placeholder="Link title"/>
+      <div id="aliasPreview" style="font-size:12px;font-weight:700;color:#7c3aed;margin-bottom:12px;word-break:break-all;"></div>
+      <button class="btn-main" onclick="makeLink()" style="margin-top:0;">Generate Link Now</button>
+    </div>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div class="dash-wrap" id="dashView">
+    <div class="topbar">
+      <div>
+        <strong style="font-size:17px;">MustiXPay</strong>
+        <div style="font-size:11px;font-weight:700;color:#7c3aed;">Member Area</div>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="chip" onclick="syncAndRender()">Refresh</button>
+        <button class="chip" onclick="document.body.classList.toggle('dark-mode')">Theme</button>
+        <button class="chip" onclick="doLogout()" style="color:#ef4444;">Exit</button>
+      </div>
+    </div>
+
+    <div class="nav-pills">
+      <button class="nav-pill active" onclick="showTab('overview', this)">Dashboard</button>
+      <button class="nav-pill" onclick="showTab('links', this)">Manage Links</button>
+      <button class="nav-pill" onclick="showTab('monetize', this)">Monetize</button>
+      <button class="nav-pill" onclick="showTab('payment', this)">Payment</button>
+      <button class="nav-pill" onclick="showTab('refer', this)">Referrals</button>
+      <button class="nav-pill" onclick="showTab('support', this)">Support</button>
+      <button class="nav-pill" id="admTabBtn" onclick="showTab('admin', this)" style="display:none;color:#d97706;">Admin Panel</button>
+    </div>
+
+    <!-- OVERVIEW -->
+    <div id="tab-overview">
+      <div style="margin-bottom:10px;">
+        <select class="chip" id="periodSel" onchange="renderDash()">
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="month">This Month</option>
+          <option value="all" selected>All Time</option>
+        </select>
+        <button class="btn-main" onclick="openGenModal()" style="width:auto;padding:8px 14px;font-size:12.5px;margin-top:0;float:right;">+ Generate Link</button>
+      </div>
+
+      <div class="grad-card gc-purple">
+        <div><div id="dClicks" style="font-size:26px;font-weight:900;">0</div><div style="font-size:12px;">Clicks</div></div>
+        <strong style="font-size:18px;">LIVE</strong>
+      </div>
+      <div class="grad-card gc-indigo">
+        <div><div id="dLinkEarn" style="font-size:26px;font-weight:900;">&#8377;0.00</div><div style="font-size:12px;">Link Earnings</div></div>
+        <strong>CPM</strong>
+      </div>
+      <div class="grad-card gc-green">
+        <div><div id="dRefEarn" style="font-size:26px;font-weight:900;">&#8377;0.00</div><div style="font-size:12px;">Referral (10% Commission)</div></div>
+        <strong>10%</strong>
+      </div>
+      <div class="grad-card gc-pink">
+        <div><div id="dTotalEarn" style="font-size:26px;font-weight:900;">&#8377;0.00</div><div style="font-size:12px;">Total Balance</div></div>
+        <strong>INR</strong>
+      </div>
+
+      <div class="card">
+        <strong style="display:block;margin-bottom:8px;">Recent Clicks (ID &amp; Location)</strong>
+        <div id="logsOut" style="font-size:12px;color:var(--text-sub);">No clicks yet.</div>
+      </div>
+    </div>
+
+    <!-- MANAGE LINKS -->
+    <div id="tab-links" style="display:none;">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>My Custom Alias Links</strong>
+          <button class="chip" onclick="openGenModal()" style="background:#7c3aed;color:#fff;">+ New Alias</button>
+        </div>
+        <div id="myLinksOut"></div>
+      </div>
+    </div>
+
+    <!-- MONETIZE -->
+    <div id="tab-monetize" style="display:none;">
+      <div class="card">
+        <strong style="display:block;margin-bottom:6px;">Apply for Monetization</strong>
+        <p style="font-size:12px;color:var(--text-sub);margin-bottom:10px;">Admin approval ke baad aap koi bhi /alias link bana payenge.</p>
+        <input class="inp-light" id="monUrl" placeholder="https://instagram.com/yourhandle"/>
+        <button class="btn-main" onclick="submitMon()" style="margin-top:0;">Submit Channel</button>
+        <div id="monStatusOut" style="margin-top:12px;font-size:12.5px;"></div>
+      </div>
+    </div>
+
+    <!-- PAYMENT -->
+    <div id="tab-payment" style="display:none;">
+      <div class="card">
+        <strong style="display:block;margin-bottom:8px;">Payout Setup &amp; Withdraw (Min &#8377;1,000)</strong>
+        <input class="inp-light" id="upiInp" placeholder="UPI ID (e.g. 8000433476@ybl) or Bank A/C + IFSC"/>
+        <button class="chip" onclick="saveUpi()" style="margin-bottom:10px;">Save Payout Method</button>
+        <button class="btn-main" onclick="reqWithdraw()" style="margin-top:0;">Request Withdrawal</button>
+        <div id="wdOut" style="margin-top:12px;"></div>
+      </div>
+    </div>
+
+    <!-- REFERRALS -->
+    <div id="tab-refer" style="display:none;">
+      <div class="card">
+        <strong style="display:block;margin-bottom:6px;">Refer &amp; Earn 10% Lifetime</strong>
+        <input class="inp-light" id="refLinkInp" readonly/>
+        <button class="btn-main" onclick="navigator.clipboard.writeText(document.getElementById('refLinkInp').value);alert('Referral Link Copied!')" style="margin-top:0;">Copy Referral Link</button>
+      </div>
+    </div>
+
+    <!-- SUPPORT -->
+    <div class="card" id="tab-support" style="display:none;">
+      <strong style="display:block;margin-bottom:10px;">Creator Support (24x7)</strong>
+      <div style="font-size:13.5px;line-height:2;">
+        <div><b>WhatsApp / Call:</b> <a href="https://wa.me/918000433476" target="_blank" style="color:#10b981;font-weight:700;">+91 8000433476</a></div>
+        <div><b>Gmail Support:</b> <a href="mailto:Mustixgames@Gmail.Com" style="color:#7c3aed;font-weight:700;">Mustixgames@Gmail.Com</a></div>
+      </div>
+    </div>
+
+    <!-- ADMIN PANEL -->
+    <div class="card" id="tab-admin" style="display:none;">
+      <strong style="display:block;margin-bottom:10px;color:#d97706;">Master Admin Panel (All Users Clicks &amp; Approvals)</strong>
+      <div id="adminSummary" style="font-size:12.5px;font-weight:700;margin-bottom:12px;color:#7c3aed;"></div>
+      <div id="adminList"></div>
+    </div>
+  </div>
+
+  <script>
+    let curUser = null;
+    let db = { users: {}, links: {}, withdrawals: [], proofs: [] };
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      if (window.__IS_REDIRECTING__) {
+        document.getElementById('landingView').style.display = 'none';
+        document.getElementById('redirect-overlay').style.display = 'flex';
+        return;
+      }
+      document.getElementById('heroDomainExample').textContent = window.location.hostname + '/Mk';
+      const ref = new URLSearchParams(window.location.search).get('ref');
+      if (ref) localStorage.setItem('mxp_invited_by', ref.trim());
+
+      await loadDb();
+      const s = localStorage.getItem('mxp_session_user');
+      if (s && (s === CONFIG.ADMIN_USER || db.users[s])) { curUser = s; showDash(); }
+    });
+
+    async function loadDb() {
+      try {
+        const r = await fetch(CONFIG.FIREBASE_DB_URL + '/.json?t=' + Date.now(), { cache: 'no-store' });
+        const data = await r.json();
+        if (data) db = { users: data.users || {}, links: data.links || {}, withdrawals: data.withdrawals || [], proofs: data.proofs || [] };
+      } catch (e) {}
+    }
+    async function saveDb() {
+      await fetch(CONFIG.FIREBASE_DB_URL + '/.json', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(db) });
+    }
+    function openAuth() { document.getElementById('authModal').classList.add('open'); }
+    function openProofs() {
+      const list = [...(db.proofs || []), { user: 'Far*****0', amount: '₹9,120', method: 'India - UPI', date: '19 Dec 2026' }, { user: 'Ayu****l', amount: '₹6,675', method: 'India - UPI', date: '19 Dec 2026' }];
+      document.getElementById('proofsOut').innerHTML = list.map(p => `<div style="padding:9px 0;border-bottom:1px solid rgba(255,255,255,0.1);display:flex;justify-content:space-between;"><span>${p.user} (${p.method})</span><strong style="color:#34d399;">${p.amount}</strong></div>`).join('');
+      document.getElementById('proofModal').classList.add('open');
+    }
+    function setAuthTab(t) {
+      document.getElementById('loginBox').style.display = t === 'login' ? 'block' : 'none';
+      document.getElementById('signupBox').style.display = t === 'signup' ? 'block' : 'none';
+      document.getElementById('tLog').style.background = t === 'login' ? '#7c3aed' : '';
+      document.getElementById('tLog').style.color = t === 'login' ? '#fff' : '';
+      document.getElementById('tReg').style.background = t === 'signup' ? '#7c3aed' : '';
+      document.getElementById('tReg').style.color = t === 'signup' ? '#fff' : '';
+    }
+    async function doSignup() {
+      const fullName = document.getElementById('rName').value.trim();
+      const username = document.getElementById('rUser').value.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const email = document.getElementById('rMail').value.trim();
+      const pass = document.getElementById('rPass').value.trim();
+      if (!fullName || !username || !email || !pass) return alert('Fill all fields');
+      await loadDb();
+      if (db.users[username]) return alert('Username already exists');
+      const invitedBy = localStorage.getItem('mxp_invited_by') || '';
+      db.users[username] = { fullName, username, email, pass, invitedBy, monetizeStatus: 'not_applied', cpm: 50, clicks: 0, daily: {}, channels: [], clickLogs: [] };
+      await saveDb();
+      curUser = username; localStorage.setItem('mxp_session_user', curUser);
+      document.getElementById('authModal').classList.remove('open');
+      showDash();
+    }
+    async function doLogin() {
+      const id = document.getElementById('lUser').value.trim();
+      const pass = document.getElementById('lPass').value.trim();
+      await loadDb();
+      if (id === CONFIG.ADMIN_USER && pass === CONFIG.ADMIN_PASS) {
+        curUser = CONFIG.ADMIN_USER;
+        if (!db.users[curUser]) { db.users[curUser] = { fullName: 'Mustakeem Khan', username: curUser, email: CONFIG.SUPPORT_EMAIL, monetizeStatus: 'approved', cpm: 50, clicks: 0, daily: {}, clickLogs: [] }; await saveDb(); }
+        localStorage.setItem('mxp_session_user', curUser);
+        document.getElementById('authModal').classList.remove('open');
+        return showDash();
+      }
+      const u = Object.values(db.users).find(x => (x.username.toLowerCase() === id.toLowerCase() || x.email.toLowerCase() === id.toLowerCase()) && x.pass === pass);
+      if (!u) return alert('Invalid credentials');
+      curUser = u.username; localStorage.setItem('mxp_session_user', curUser);
+      document.getElementById('authModal').classList.remove('open');
+      showDash();
+    }
+    function doLogout() { localStorage.removeItem('mxp_session_user'); location.reload(); }
+    async function syncAndRender() { await loadDb(); renderDash(); }
+    function showTab(name, btn) {
+      ['overview', 'links', 'monetize', 'payment', 'refer', 'support', 'admin'].forEach(t => document.getElementById('tab-' + t).style.display = t === name ? 'block' : 'none');
+      document.querySelectorAll('.nav-pill').forEach(p => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+    function showDash() {
+      document.getElementById('landingView').style.display = 'none';
+      document.getElementById('dashView').style.display = 'block';
+      document.getElementById('admTabBtn').style.display = curUser === CONFIG.ADMIN_USER ? 'inline-block' : 'none';
+      renderDash();
+    }
+    function openGenModal() {
+      const u = db.users[curUser] || {};
+      if (curUser !== CONFIG.ADMIN_USER && u.monetizeStatus !== 'approved') { alert('Pehle Monetize tab me channel approve karwayein!'); return; }
+      document.getElementById('aliasInp').value = '';
+      updateAliasPreview();
+      document.getElementById('genModal').classList.add('open');
+    }
+    function updateAliasPreview() {
+      const a = document.getElementById('aliasInp').value.trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'Mk';
+      document.getElementById('aliasPreview').textContent = 'Your Link: ' + window.location.origin + '/' + a;
+    }
+    async function makeLink() {
+      const slug = (document.getElementById('aliasInp').value.trim() || curUser).replace(/[^a-zA-Z0-9_-]/g, '');
+      const title = document.getElementById('titleInp').value.trim() || slug;
+      await loadDb();
+      if (db.links[slug.toLowerCase()] && db.links[slug.toLowerCase()].owner !== curUser) return alert('Yeh alias pehle se liya ja chuka hai.');
+      db.links[slug.toLowerCase()] = { displaySlug: slug, title, owner: curUser, target: CONFIG.TARGET_URL, active: true, clicks: 0 };
+      await saveDb();
+      document.getElementById('genModal').classList.remove('open');
+      renderDash();
+      alert('Short Link Ready: ' + window.location.origin + '/' + slug);
+    }
+    function renderDash() {
+      const isAdmin = curUser === CONFIG.ADMIN_USER;
+      const u = db.users[curUser] || { clicks: 0, cpm: 50 };
+      const todayKey = getLocalDateKey(new Date());
+      const yest = new Date(); yest.setDate(yest.getDate() - 1);
+      const yestKey = getLocalDateKey(yest);
+      const period = document.getElementById('periodSel').value;
+
+      const targetUsers = isAdmin ? Object.values(db.users) : [u];
+      let clicks = 0;
+      targetUsers.forEach(x => {
+        if (period === 'today') clicks += (x.daily && x.daily[todayKey]) || 0;
+        else if (period === 'yesterday') clicks += (x.daily && x.daily[yestKey]) || 0;
+        else clicks += x.clicks || 0;
+      });
+
+      const cpm = u.cpm || 50;
+      const linkEarn = (clicks / 1000) * cpm;
+      const refs = Object.values(db.users).filter(x => x.invitedBy === curUser && x.username !== curUser);
+      const refEarn = refs.reduce((s, r) => s + (((r.clicks || 0) / 1000) * (r.cpm || 50)) * 0.10, 0);
+
+      document.getElementById('dClicks').textContent = clicks;
+      document.getElementById('dLinkEarn').textContent = '₹' + linkEarn.toFixed(2);
+      document.getElementById('dRefEarn').textContent = '₹' + refEarn.toFixed(2);
+      document.getElementById('dTotalEarn').textContent = '₹' + (linkEarn + refEarn).toFixed(2);
+
+      const myLinks = Object.values(db.links).filter(l => l.owner === curUser);
+      document.getElementById('myLinksOut').innerHTML = myLinks.map(l => {
+        const url = window.location.origin + '/' + l.displaySlug;
+        return `<div style="padding:10px 0;border-bottom:1px solid var(--border-col);display:flex;justify-content:space-between;align-items:center;">
+          <div><strong>${l.title || l.displaySlug}</strong><div><a href="${url}" target="_blank" style="color:#7c3aed;font-weight:700;font-size:13px;">${url}</a></div><div style="font-size:11px;color:var(--text-sub);">${l.clicks || 0} Clicks</div></div>
+          <button class="chip" onclick="navigator.clipboard.writeText('${url}');alert('Copied: ${url}')">Copy</button>
+        </div>`;
+      }).join('') || '<div style="font-size:12.5px;color:var(--text-sub);">No links yet.</div>';
+
+      const logs = isAdmin ? Object.values(db.users).flatMap(x => x.clickLogs || []) : (u.clickLogs || []);
+      document.getElementById('logsOut').innerHTML = logs.slice(0, 15).map(lg => `<div style="padding:6px 0;border-bottom:1px solid var(--border-col);">/${lg.slug} (@${lg.owner}) — ${lg.source} · ${lg.country}</div>`).join('') || 'No clicks yet.';
+
+      document.getElementById('monStatusOut').innerHTML = `Status: <b>${(u.monetizeStatus || 'Not Applied').toUpperCase()}</b>`;
+      document.getElementById('refLinkInp').value = window.location.origin + '/?ref=' + curUser;
+      if (u.upi) document.getElementById('upiInp').value = u.upi;
+
+      if (isAdmin) {
+        const allC = Object.values(db.users).reduce((s, x) => s + (x.clicks || 0), 0);
+        document.getElementById('adminSummary').textContent = `All Users Total Clicks: ${allC}`;
+        document.getElementById('adminList').innerHTML = Object.values(db.users).filter(x => x.username !== CONFIG.ADMIN_USER).map(x => `
+          <div style="padding:10px 0;border-bottom:1px solid var(--border-col);">
+            <strong>@${x.username}</strong> (${x.monetizeStatus}) · Clicks: ${x.clicks || 0} · CPM: ₹${x.cpm || 50}
+            <div style="font-size:11.5px;color:var(--text-sub);">${x.email} ${(x.channels && x.channels[0]) ? '· ' + x.channels[0].url : ''}</div>
+            <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="chip" onclick="admApprove('${x.username}')">Approve</button>
+              <button class="chip" onclick="admCpm('${x.username}', 70)">₹70</button>
+              <button class="chip" onclick="admCpm('${x.username}', 100)">₹100</button>
+              <a class="chip" href="mailto:${x.email}?subject=MustiXPay%20Account%20Update&body=Hello%20${x.username},%20your%20MustiXPay%20account%20is%20approved!%20Login:%20${window.location.origin}">Send Mail</a>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+    async function submitMon() {
+      const url = document.getElementById('monUrl').value.trim();
+      if (!url) return alert('Enter social URL');
+      db.users[curUser].channels = [{ url, status: 'Pending' }];
+      db.users[curUser].monetizeStatus = 'pending';
+      await saveDb(); renderDash(); alert('Submitted for Admin Approval!');
+    }
+    async function saveUpi() {
+      db.users[curUser].upi = document.getElementById('upiInp').value.trim();
+      await saveDb(); alert('Payout Method Saved!');
+    }
+    async function reqWithdraw() {
+      const u = db.users[curUser];
+      const bal = ((u.clicks || 0) / 1000) * (u.cpm || 50);
+      if (bal < 1000) return alert('Minimum ₹1,000 required. Current: ₹' + bal.toFixed(2));
+      db.withdrawals.push({ user: curUser, amount: bal.toFixed(2), status: 'Pending' });
+      u.clicks = 0; await saveDb(); renderDash(); alert('Withdrawal Submitted!');
+    }
+    async function admApprove(u) { db.users[u].monetizeStatus = 'approved'; await saveDb(); renderDash(); }
+    async function admCpm(u, r) { db.users[u].cpm = r; await saveDb(); renderDash(); }
+  </script>
+</body>
+</html>
